@@ -1,0 +1,110 @@
+# cayley_sing.g -- Cayley digraph Cay(Sing_n, E_1) in base GAP (no packages)
+# Usage:  gap -q -c 'n:=4;' cayley_sing.g
+# Transformations act on the right: x*y means "first x, then y".
+if not IsBound(n) then n := 3; fi;
+
+# defect-one idempotents e_{a,b}: b -> a, every other point fixed
+gens := [];
+for a in [1..n] do for b in [1..n] do
+  if a <> b then
+    l := [1..n]; l[b] := a; Add(gens, Transformation(l));
+  fi;
+od; od;
+
+S := Semigroup(gens);
+elts := AsSSortedList(S);
+N := Length(elts);
+ok_size := (N = n^n - Factorial(n));
+
+# arcs (parallel arcs merged)
+succ := List([1..N], i -> Set(List(gens, g -> PositionSorted(elts, elts[i]*g))));
+narcs := Sum(succ, Length);
+
+# iterative Tarjan SCC
+index := ListWithIdenticalEntries(N, 0); low := ListWithIdenticalEntries(N, 0);
+onst := ListWithIdenticalEntries(N, false); comp := ListWithIdenticalEntries(N, 0);
+cnt := 0; ncomp := 0; stack := [];
+for s in [1..N] do
+  if index[s] = 0 then
+    work := [[s, 1]]; cnt := cnt + 1; index[s] := cnt; low[s] := cnt;
+    Add(stack, s); onst[s] := true;
+    while Length(work) > 0 do
+      top := work[Length(work)]; v := top[1];
+      if top[2] <= Length(succ[v]) then
+        w := succ[v][top[2]]; top[2] := top[2] + 1;
+        if index[w] = 0 then
+          cnt := cnt + 1; index[w] := cnt; low[w] := cnt;
+          Add(stack, w); onst[w] := true; Add(work, [w, 1]);
+        elif onst[w] then
+          low[v] := Minimum(low[v], index[w]);
+        fi;
+      else
+        if low[v] = index[v] then
+          ncomp := ncomp + 1;
+          repeat
+            w := Remove(stack); onst[w] := false; comp[w] := ncomp;
+          until w = v;
+        fi;
+        Remove(work);
+        if Length(work) > 0 then
+          u := work[Length(work)][1]; low[u] := Minimum(low[u], low[v]);
+        fi;
+      fi;
+    od;
+  fi;
+od;
+sizes := SortedList(List([1..ncomp], c -> Number(comp, x -> x = c)));
+
+# weak components (union-find)
+parent := [1..N];
+find := function(x) while parent[x] <> x do parent[x] := parent[parent[x]]; x := parent[x]; od; return x; end;
+for i in [1..N] do for j in succ[i] do
+  ri := find(i); rj := find(j); if ri <> rj then parent[ri] := rj; fi;
+od; od;
+nweak := Length(Set(List([1..N], find)));
+
+# structural checks
+rk := List(elts, x -> RankOfTransformation(x, n));
+ker := List(elts, x -> KernelOfTransformation(x, n));   # kernel as list of classes
+grading := ForAll([1..N], i -> ForAll(succ[i], j -> rk[j] in [rk[i], rk[i]-1]));
+sccIsR := true;
+for c in [1..ncomp] do
+  mem := Filtered([1..N], i -> comp[i] = c);
+  if Length(Set(List(mem, i -> ker[i]))) <> 1 or Length(Set(List(mem, i -> rk[i]))) <> 1 then sccIsR := false; fi;
+od;
+# every R-class is one SCC <=> #SCC = number of distinct kernels
+nker := Length(Set(ker));
+# distance to minimal ideal (rank 1) by reverse BFS
+pred := List([1..N], i -> []);
+for i in [1..N] do for j in succ[i] do Add(pred[j], i); od; od;
+dist := ListWithIdenticalEntries(N, -1); queue := [];
+for i in [1..N] do if rk[i] = 1 then dist[i] := 0; Add(queue, i); fi; od;
+h := 1;
+while h <= Length(queue) do
+  v := queue[h]; h := h + 1;
+  for u in pred[v] do if dist[u] < 0 then dist[u] := dist[v] + 1; Add(queue, u); fi; od;
+od;
+distOK := ForAll([1..N], i -> dist[i] = rk[i] - 1);
+
+# predictions
+bell := Sum([0..n], k -> Stirling2(n, k)) ;   # Bell number
+predSCC := bell - 1;
+predArcs := Sum([1..n-1], r -> (1 + r*(n-1)) * Stirling2(n, r) * Factorial(n)/Factorial(n-r));
+predSizes := SortedList(Concatenation(List([1..n-1], r -> ListWithIdenticalEntries(Stirling2(n,r), Factorial(n)/Factorial(n-r)))));
+
+Print("n=", n, "\n");
+Print(" |E_1| = ", Length(gens), "  (expected ", n*(n-1), ")\n");
+Print(" |<E_1>| = ", N, "  n^n-n! = ", n^n - Factorial(n), "  ", ok_size, "\n");
+Print(" arcs = ", narcs, "  predicted ", predArcs, "\n");
+Print(" weak components = ", nweak, "\n");
+Print(" strong components = ", ncomp, "  predicted B_n-1 = ", predSCC, "\n");
+Print(" SCC sizes match prediction: ", sizes = predSizes, "\n");
+Print(" distinct SCC sizes (size,count): ", Collected(sizes), "\n");
+Print(" rank non-increasing, drop <=1 on every arc: ", grading, "\n");
+Print(" every SCC lies in one R-class: ", sccIsR, "; #SCC = #kernels: ", ncomp = nker, "\n");
+Print(" dist to minimal ideal = rank-1 for all vertices: ", distOK, "\n");
+
+# condensation: arcs between distinct SCCs, compared with covering pairs of the partition lattice
+cond := Set(Concatenation(List([1..N], i -> List(Filtered(succ[i], j -> comp[j] <> comp[i]), j -> [comp[i], comp[j]]))));
+predCond := Sum([2..n-1], r -> Stirling2(n, r) * Binomial(r, 2));
+Print(" condensation arcs = ", Length(cond), "  predicted sum S(n,r)C(r,2) = ", predCond, "\n");
